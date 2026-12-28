@@ -83,7 +83,7 @@ class SLOW_SERVER is
 
     send(text: string) -> Future is (await try_send(text))! si
 
-    try_send(text: string) -> Future[Ghul.Result[int, IO.Error]] => _connection!.send(text)
+    try_send(text: string) -> Future[Ghul.Result[unit, IO.Error]] => _connection!.send(text)
 
     // Returns once the client has closed its end. An abrupt close is an error
     // here, and as good.
