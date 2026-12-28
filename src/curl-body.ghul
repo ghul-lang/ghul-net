@@ -88,6 +88,11 @@ namespace Net.Http is
 
             transfer.on_bytes = bytes is
                 open()
+
+                // Several more pieces can arrive before `on_progress` stops
+                // the transfer, and nothing makes room for them.
+                if _is_closed.load() then return fi
+
                 _room.lock()
 
                 if !_is_closed.load() then _pieces.send(Result.OK(bytes)) fi
