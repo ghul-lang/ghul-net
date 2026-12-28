@@ -57,3 +57,42 @@ start_server(replies: string[]) -> Future[SERVER] =>
 
 reply(status: string, headers: string, body: string) -> string =>
     "HTTP/1.1 {status}\nContent-Length: {body.length}\nConnection: close\n{headers}\n{body}"
+
+// A server that sends one response in pieces, each when the test says.
+class SLOW_SERVER is
+    _listener: Tcp.Listener
+    _connection: Tcp.Connection?
+
+    url: string => "http://127.0.0.1:{_listener.endpoint.port}"
+
+    init(listener: Tcp.Listener) is _listener = listener si
+
+    // Waits for the request, and sends the start of the response.
+    accept(head: string) -> Future is
+        let connection = (await _listener.accept())!
+
+        _listener.close()
+        _connection = connection
+
+        while let line = (await connection.receive_line())! do
+            if line.trim() =~ "" then break fi
+        od
+
+        await send(head.replace("\n", "\r\n"))
+    si
+
+    send(text: string) -> Future is (await try_send(text))! si
+
+    try_send(text: string) -> Future[Ghul.Result[unit, IO.Error]] => _connection!.send(text)
+
+    // Returns once the client has closed its end. An abrupt close is an error
+    // here, and as good.
+    wait_for_close() -> Future is
+        let _ = await _connection!.receive_line()
+    si
+
+    close() is _connection!.close() si
+si
+
+start_slow_server() -> Future[SLOW_SERVER] =>
+    SLOW_SERVER((await Tcp.listen(Endpoint(Address.LOOPBACK, 0)))!)

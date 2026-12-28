@@ -35,7 +35,7 @@ namespace Net.Http is
             si
 
             try
-                _configure(transfer, request)
+                configure(transfer, request)
 
                 let code = transfer.perform()
 
@@ -50,11 +50,15 @@ namespace Net.Http is
             yrt
         si
 
-        _configure(transfer: TRANSFER, request: Request) static is
+        open(request: Request) -> Future[Result[IncomingResponse, Error]] static =>
+            await _CURL_BODY(request).opened
+
+        configure(transfer: TRANSFER, request: Request) static is
             transfer.set(CURL.PROTOCOLS, CURL.HTTP_AND_HTTPS)
             transfer.set(CURL.REDIRECT_PROTOCOLS, CURL.HTTP_AND_HTTPS)
             transfer.set(CURL.URL, request.url)
             transfer.set(CURL.TIMEOUT_MS, long(request.timeout_ms))
+            transfer.set(CURL.CONNECT_TIMEOUT_MS, long(request.connect_timeout_ms))
             transfer.set_list(CURL.HTTP_HEADER, _headers_of(request))
 
             if request.follow_redirects then transfer.set(CURL.FOLLOW_LOCATION, CURL.OBEY_STATUS) fi

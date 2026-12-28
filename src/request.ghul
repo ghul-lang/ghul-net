@@ -14,8 +14,15 @@ namespace Net.Http is
         body: ubyte[]? public
 
         /// How long the whole request can take, in milliseconds. Zero waits
-        /// as long as it takes.
+        /// as long as it takes. If you pass the request to `open` in a native
+        /// program, this is how long the server can go without sending
+        /// anything, and is checked about once a second.
         timeout_ms: int public
+
+        /// How long connecting to the server can take, in milliseconds,
+        /// including agreeing on encryption. Zero sets no limit but
+        /// `timeout_ms`, or 5 minutes. A WebAssembly program ignores it.
+        connect_timeout_ms: int public
 
         /// Whether to go on to where a redirect points. If false, the response
         /// is the redirect itself, or an error in a browser.

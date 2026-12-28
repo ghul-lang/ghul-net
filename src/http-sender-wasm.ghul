@@ -4,13 +4,34 @@ namespace Net.Http is
     use Collections.LIST
     use Concurrency.Future
     use Ghul.Internal.HOST_HTTP
+    use Ghul.Internal.HOST_RESPONSE
     use Ghul.Pipes
     use Ghul.Result
     use IO.Error
 
+    // A body that the host keeps until it is read.
+    class _HOST_BODY(_answer: HOST_RESPONSE): _Body is
+        read() -> Future[Result[ubyte[]?, Error]] is
+            let piece = (await _answer.read())!
+
+            return Result.OK(if piece.count == 0 then null else piece fi)
+        si
+
+        close() is _answer.release() si
+    si
+
     // Sends a request with the host's fetch.
     class _SENDER is
         send(request: Request) -> Future[Result[Response, Error]] static is
+            let response = use (await open(request))!
+            let received = LIST[ubyte]()
+
+            while let piece = (await response.read())! do received.add_range(piece) od
+
+            return Result.OK(Response(response.status, response.headers, received |> ARRAY()))
+        si
+
+        open(request: Request) -> Future[Result[IncomingResponse, Error]] static is
             let url = if request.url.contains("://") then request.url else "http://{request.url}" fi
 
             if let problem = _unsupported(request, url) then return Result.ERROR(problem) fi
@@ -21,24 +42,11 @@ namespace Net.Http is
             let answer =
                 (await HOST_HTTP.send(request.method, url, headers, body, request.timeout_ms, request.follow_redirects))!
 
-            try
-                let received = LIST[ubyte]()
+            let received = Headers()
 
-                do
-                    let piece = (await answer.read())!
+            for header in answer.headers do received.add(header.name, header.value) od
 
-                    if piece.count == 0 then break fi
-                    received.add_range(piece)
-                od
-
-                let headers = Headers()
-
-                for header in answer.headers do headers.add(header.name, header.value) od
-
-                return Result.OK(Response(answer.status, headers, received |> ARRAY()))
-            finally
-                answer.release()
-            yrt
+            return Result.OK(IncomingResponse(answer.status, received, _HOST_BODY(answer)))
         si
 
         // What in a request fetch can't do.

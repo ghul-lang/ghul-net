@@ -1,0 +1,208 @@
+use default
+use Concurrency.Future
+use Net.Http
+
+HEAD: string => "HTTP/1.1 200 OK\nX-Kind: slow\nConnection: close\n\n"
+
+words_of(piece: ubyte[]?) -> string => if let bytes = piece then Text.Encoding.utf8.get_string(bytes |> ARRAY()) else "the end" fi
+
+failure_of[T](result: Ghul.Result[T, IO.Error]) -> IO.Error? =>
+    if let failed: Ghul.Result.ERROR[T, IO.Error] = result then failed.error else null fi
+
+has_ended(response: IncomingResponse) -> Future[bool] is
+    let piece = (await response.read())!
+
+    return !piece?
+si
+
+@test()
+a_response_opens_before_its_body_arrives() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let opening = open(Request(server.url))
+
+        await server.accept(HEAD)
+
+        let response = use (await opening)!
+
+        assert response.status == 200
+        assert response.is_success
+        assert response.headers["x-kind"] =~ "slow"
+
+        for part in ["one", "two", "three"] do
+            let reading = response.read()
+
+            await server.send(part)
+
+            let piece = words_of((await reading)!)
+
+            assert piece =~ part else piece
+        od
+
+        server.close()
+
+        assert await has_ended(response)
+        assert await has_ended(response)
+    si)
+si
+
+@test()
+disposing_a_response_closes_its_connection() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let opening = open(Request(server.url))
+
+        await server.accept(HEAD)
+
+        let response = (await opening)!
+        let reading = response.read()
+
+        response.dispose()
+
+        assert failure_of(await reading) =~ IO.Error.CLOSED
+        assert failure_of(await response.read()) =~ IO.Error.CLOSED
+
+        await server.wait_for_close()
+        server.close()
+    si)
+si
+
+@test()
+disposing_a_response_with_much_left_to_read_stops_it() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let opening = open(Request(server.url))
+
+        await server.accept(HEAD)
+
+        let response = (await opening)!
+        let sending = server.try_send(repeat("0123456789", 2_000_000) |> string())
+
+        assert !(await has_ended(response))
+        await Concurrency.sleep(200)
+        response.dispose()
+
+        // The server can't send it all to a client that has gone.
+        assert failure_of(await sending)?
+        server.close()
+    si)
+si
+
+@test()
+a_large_body_arrives_whole_in_pieces() is
+    Concurrency.run(() -> Future is
+        let body = repeat("0123456789", 300_000) |> string()
+        let server = await start_server([reply("200 OK", "", body)])
+        let response = use (await open(Request(server.url)))!
+        let received = LIST[ubyte]()
+
+        while let piece = (await response.read())! do
+            if received.count == 0 then await Concurrency.sleep(200) fi
+            received.add_range(piece)
+        od
+
+        assert received.count == body.length else "{received.count}"
+        assert words_of(received) =~ body
+    si)
+si
+
+@test()
+a_body_that_stops_early_is_an_error() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let opening = open(Request(server.url))
+
+        await server.accept("HTTP/1.1 200 OK\nContent-Length: 100\n\n")
+
+        let response = use (await opening)!
+
+        await server.send("half")
+
+        let piece = words_of((await response.read())!)
+
+        assert piece =~ "half" else piece
+        server.close()
+        assert failure_of(await response.read())?
+    si)
+si
+
+@test()
+a_silent_server_times_out() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let request = Request(server.url)
+
+        request.timeout_ms = 1500
+
+        let opening = open(request)
+
+        await server.accept(HEAD)
+
+        let response = use (await opening)!
+        let error = failure_of(await response.read())
+
+        assert error? /\ isa IO.Error.TIMED_OUT(error) else "{error}"
+        server.close()
+    si)
+si
+
+@test()
+opening_an_error_gives_its_body() is
+    Concurrency.run(() -> Future is
+        let server = await start_server([reply("429 Too Many Requests", "Retry-After: 7\n", "wait")])
+        let response = use (await open(Request(server.url)))!
+        let piece = words_of((await response.read())!)
+
+        assert response.status == 429
+        assert !response.is_success
+        assert response.headers["Retry-After"] =~ "7"
+        assert piece =~ "wait" else piece
+        assert await has_ended(response)
+    si)
+si
+
+@test()
+opening_follows_a_redirect() is
+    Concurrency.run(() -> Future is
+        let server = await start_server([
+            reply("302 Found", "Location: /next\nX-First: yes\n", "moved"),
+            reply("404 Not Found", "", "arrived")
+        ])
+
+        let response = use (await open(Request(server.url)))!
+        let piece = words_of((await response.read())!)
+
+        assert response.status == 404
+        assert !response.headers["X-First"]?
+        assert piece =~ "arrived" else piece
+    si)
+si
+
+@test()
+opening_a_redirect_that_is_not_followed_gives_the_redirect() is
+    Concurrency.run(() -> Future is
+        let server = await start_server([reply("301 Moved", "Location: /next\n", "")])
+        let request = Request(server.url)
+
+        request.follow_redirects = false
+
+        let response = use (await open(request))!
+
+        assert response.status == 301
+        assert await has_ended(response)
+    si)
+si
+
+@test()
+opening_fails_if_nothing_is_listening() is
+    Concurrency.run(() -> Future is
+        let listener = (await Net.Tcp.listen(Net.Endpoint(Net.Address.LOOPBACK, 0)))!
+        let url = "http://127.0.0.1:{listener.endpoint.port}/"
+
+        listener.close()
+
+        let error = failure_of(await open(Request(url)))
+
+        assert error? /\ isa IO.Error.REFUSED(error) else "{error}"
+    si)
+si

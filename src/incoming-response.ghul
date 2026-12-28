@@ -1,0 +1,56 @@
+namespace Net.Http is
+    use Concurrency.Future
+    use Ghul.Result
+    use IO.Error
+
+    // The body of a response that is still arriving.
+    trait _Body is
+        // The next piece, or null at the end.
+        read() -> Future[Result[ubyte[]?, Error]]
+
+        // Stops the response, if there is any of it left.
+        close()
+    si
+
+    /// A response whose body is read a piece at a time, as it arrives. Dispose
+    /// it when you are done, even if you haven't read all of it: that closes
+    /// the connection.
+    ///
+    /// A server that refuses a request still sends a response, so check
+    /// `is_success` or `status`.
+    class IncomingResponse(status: int public, headers: Headers public, _body: _Body): Ghul.Disposable is
+        _is_disposed: bool
+        _has_ended: bool
+
+        /// Whether the status is one of the 200s.
+        is_success: bool => status >= 200 /\ status < 300
+
+        /// The next bytes of the body, or null at its end. A piece ends
+        /// wherever the network split it, which can be in the middle of a line
+        /// or a character. Await one call before you make the next.
+        ///
+        /// The result is an error if the rest of the body doesn't arrive, or
+        /// `IO.Error.CLOSED` if the response is disposed.
+        read() -> Future[Result[ubyte[]?, Error]] is
+            if _is_disposed then return Result.ERROR(Error.CLOSED) fi
+            if _has_ended then return Result.OK(null) fi
+
+            let result = await _body.read()
+
+            if _is_disposed then return Result.ERROR(Error.CLOSED) fi
+
+            if let ok: Result.OK[ubyte[]?, Error] = result then _has_ended = !ok.value? fi
+
+            return result
+        si
+
+        /// Stops the response. A `read` that is waiting returns
+        /// `IO.Error.CLOSED`.
+        dispose() is
+            if !_is_disposed then
+                _is_disposed = true
+                _body.close()
+            fi
+        si
+    si
+si
