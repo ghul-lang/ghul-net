@@ -1,0 +1,22 @@
+@@IF.not.wasm()
+
+use default
+use Concurrency.Future
+use Net.Http
+
+@test()
+connecting_has_a_time_limit_of_its_own() is
+    Concurrency.run(() -> Future is
+        // Nothing answers the start of the encryption.
+        let listener = (await Net.Tcp.listen(Net.Endpoint(Net.Address.LOOPBACK, 0)))!
+        let request = Request("https://127.0.0.1:{listener.endpoint.port}/")
+
+        request.timeout_ms = 0
+        request.connect_timeout_ms = 300
+
+        let error = failure_of(await open(request))
+
+        assert error? /\ isa IO.Error.TIMED_OUT(error) else "{error}"
+        listener.close()
+    si)
+si

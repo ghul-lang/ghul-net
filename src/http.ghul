@@ -21,6 +21,22 @@ namespace Net.Http is
         return await send(request)
     si
 
+    /// Sends a request, and returns the response as soon as its headers have
+    /// arrived. Read the body from it a piece at a time.
+    ///
+    /// - request: what to send. Don't change it until the response arrives.
+    ///   In a native program, `timeout_ms` is how long the server can go
+    ///   without sending anything, not how long the whole response can take
+    ///
+    /// The errors are those of `send`. One that happens later is the result
+    /// of `read`.
+    open(request: Request) -> Future[Result[IncomingResponse, IO.Error]] =>
+        if let problem = _CHECK.problem_with(request) then
+            Result.ERROR(IO.Error.OTHER(problem))
+        else
+            await _SENDER.open(request)
+        fi
+
     /// Sends a request and reads the whole response. The program carries on
     /// while it waits.
     ///

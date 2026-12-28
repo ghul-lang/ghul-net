@@ -1,0 +1,131 @@
+@@IF.not.wasm()
+
+namespace Net.Http is
+    use Concurrency.Future
+    use Ghul.Pipes
+    use Ghul.Result
+    use GhulNet.CURL
+    use GhulNet.TRANSFER
+    use IO.Error
+
+    // A response that arrives through curl, on a thread of its own. That thread
+    // waits while the program has MOST_WAITING pieces left to read. curl gives
+    // at most 16 KB in each.
+    class _CURL_BODY: _Body is
+        MOST_WAITING: int static => 64
+
+        _opened: Concurrency.Completer[Result[IncomingResponse, Error]]
+        _pieces: Concurrency.Channel[Result[ubyte[]?, Error]]
+        _room: Concurrency.Semaphore
+        _is_closed: Concurrency.AtomicBool
+
+        // The response, once its headers have arrived, or why there isn't one.
+        opened: Future[Result[IncomingResponse, Error]] => _opened.task
+
+        init(request: Request) is
+            _opened = Concurrency.Completer[Result[IncomingResponse, Error]]()
+            _pieces = Concurrency.Channel[Result[ubyte[]?, Error]]()
+            _room = Concurrency.Semaphore(MOST_WAITING)
+            _is_closed = Concurrency.AtomicBool(false)
+
+            let handle = CURL.open()
+
+            Concurrency.start(() is _run(handle, request) si)
+        si
+
+        read() -> Future[Result[ubyte[]?, Error]] is
+            let piece = await _pieces.receive()
+            _room.release()
+
+            return piece
+        si
+
+        close() is
+            _is_closed.store(true)
+
+            // The thread could be waiting for room, and a read for a piece.
+            _room.release()
+            _pieces.send(Result.ERROR(Error.CLOSED))
+        si
+
+        _run(handle: word, request: Request) is
+            let transfer = TRANSFER(handle)
+            let watch = Time.Stopwatch.start_new()
+            let headers mut = Headers()
+            let status mut = 0
+            let is_open mut = false
+            let is_late mut = false
+
+            let open = () is
+                if !is_open then
+                    is_open = true
+                    _opened.set_result(Result.OK(IncomingResponse(status, headers, self)))
+                fi
+            si
+
+            // A redirect's headers, and those of an interim response, come
+            // before the final response's. Headers can also follow the body.
+            transfer.on_line = (line: string) is
+                watch.restart()
+
+                if is_open then return fi
+
+                if line.starts_with("HTTP/") then
+                    headers = Headers()
+                    status = int.parse(line.split(' ')[1])
+                elif line =~ "" then
+                    let moves = request.follow_redirects /\ status >= 300 /\ status < 400 /\ headers["Location"]?
+
+                    if status >= 200 /\ !moves then open() fi
+                else
+                    let colon = line.index_of(':')
+
+                    if colon > 0 then
+                        headers.add(line.substring(0, colon), line.substring(colon + 1).trim())
+                    fi
+                fi
+            si
+
+            transfer.on_bytes = bytes is
+                open()
+                _room.lock()
+
+                if !_is_closed.load() then _pieces.send(Result.OK(bytes)) fi
+
+                // The time that the program takes isn't the server's.
+                watch.restart()
+            si
+
+            transfer.on_progress = () -> bool is
+                is_late = request.timeout_ms > 0 /\ watch.elapsed_milliseconds > long(request.timeout_ms)
+
+                return !is_late /\ !_is_closed.load()
+            si
+
+            try
+                _SENDER.configure(transfer, request)
+                transfer.set(CURL.TIMEOUT_MS, 0L)
+                transfer.watch_progress()
+
+                let code = transfer.perform()
+
+                if code == 0 then
+                    open()
+                    _pieces.send(Result.OK(null))
+                else
+                    let error =
+                        if is_late then
+                            if let tried = transfer.endpoint then Error.TIMED_OUT(tried) else Error.OTHER("connecting took too long") fi
+                        else
+                            transfer.failure(code, request.url)
+                        fi
+
+                    if is_open then _pieces.send(Result.ERROR(error)) else _opened.set_result(Result.ERROR(error)) fi
+                fi
+            finally
+                transfer.dispose()
+                CURL.close(handle)
+            yrt
+        si
+    si
+si

@@ -27,7 +27,7 @@ program dynamically so that it can use the system's `libcurl`:
         "ghul-runtime": { "version": ">=63.13.0" },
         "ghul-net": {
             "git": "https://github.com/ghul-lang/ghul-net",
-            "version": ">=0.4.0"
+            "version": ">=0.5.0"
         }
     },
     "llvm": { "link-mode": "dynamic" }
@@ -58,6 +58,8 @@ Every call returns a `Future`, and your program carries on until you `await` it.
 - `get(url)` fetches an address.
 - `post(url, text, content_type)` posts text to one.
 - `send(request)` sends a `Request`, for anything else.
+- `open(request)` sends one too, and lets you read the response while it is still
+  arriving.
 
 To make several requests at once, start them all before you await the first.
 
@@ -69,6 +71,7 @@ A `Request(url)` starts as a `GET`. Set the properties you need:
 | `headers` | the headers to send, with `add` and `set` |
 | `body` | the bytes to send; `set_body(text, content_type)` sends text |
 | `timeout_ms` | the longest the request can take, 30 seconds unless you set it |
+| `connect_timeout_ms` | the longest that connecting can take, if you want a separate limit for it |
 | `follow_redirects` | whether to go on to where a redirect points, true unless you set it |
 | `user`, `password` | what to sign in with, sent as basic authentication |
 | `trusted_certificates` | a PEM file of certificates to trust in place of the system's |
@@ -93,6 +96,31 @@ refuses a request still sends a response, so a 404 isn't an error.
 `response.headers["Content-Type"]` is the value of a header, or null if the
 response doesn't have it. Case doesn't matter. If a header can appear more than
 once, as `Set-Cookie` can, `headers.all(name)` returns every value.
+
+## reading a response as it arrives
+
+`send` returns when the whole body has arrived. For a long download, or a server
+that sends its answer bit by bit, use `open`:
+
+```ghul
+let response = use (await open(request))!
+
+while let piece = (await response.read())! do
+    write_line("{piece.count} bytes")
+od
+```
+
+`open` returns when the headers have arrived, so you can test `status` before you
+read the body. `read` returns the next bytes, or null at the end of the body. A
+piece can end in the middle of a line or a character. If the connection breaks,
+the result of `read` is an error.
+
+Dispose the response when you are done with it, with `use` or `dispose()`. If you
+haven't read all of it, that closes the connection, within about a second.
+
+In a native program, `timeout_ms` is then how long the server can go without
+sending anything. Set it to 0 to wait as long as it takes. In a WebAssembly
+program, it is the longest that the whole response can take.
 
 ## in a WebAssembly program
 
@@ -201,7 +229,7 @@ If a call fails, its result is an `IO.Error`:
 | `UNREACHABLE` | the network can't reach the host |
 | `TIMED_OUT` | the call took longer than `timeout_ms` |
 | `PERMISSION_DENIED` | an FTP or mail server refuses the user name or password |
-| `CLOSED` | you have disposed the FTP client |
+| `CLOSED` | you have disposed the FTP client or the response |
 | `UNSUPPORTED` | a WebAssembly program can't make the call |
 | `OTHER` | anything else, with the server's reply if it refused something |
 
