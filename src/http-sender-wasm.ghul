@@ -11,13 +11,31 @@ namespace Net.Http is
 
     // A body that the host keeps until it is read.
     class _HOST_BODY(_answer: HOST_RESPONSE): _Body is
+        // The read that is running, if any. It goes on if the wait for it is
+        // cancelled, and the next `read` gets what it read.
+        _reading: Future[Result[ARRAY[ubyte], Error]]?
+
         read() -> Future[Result[ubyte[]?, Error]] is
-            let piece = (await _answer.read())!
+            let reading = _reading ?? _start()
+            _reading = reading
+
+            let result = await Concurrency.cancellable(reading)
+            _reading = null
+
+            let piece = result!
 
             return Result.OK(if piece.count == 0 then null else piece fi)
         si
 
         close() is _answer.release() si
+
+        _start() -> Future[Result[ARRAY[ubyte], Error]] is
+            let result = Concurrency.Completer[Result[ARRAY[ubyte], Error]]()
+
+            Concurrency.detach(() -> Future is result.set_result(await _answer.read()) si)
+
+            return result.task
+        si
     si
 
     // Sends a request with the host's fetch.

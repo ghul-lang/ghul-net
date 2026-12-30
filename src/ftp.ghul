@@ -143,7 +143,7 @@ namespace Net.Ftp is
 
         /// Closes the connection. If a call is running, the connection closes
         /// when it completes.
-        dispose() is Concurrency.detach(_close()) si
+        dispose() is Concurrency.detach(() => _close()) si
 
         _close() -> Future is
             await _busy.acquire()
@@ -170,15 +170,24 @@ namespace Net.Ftp is
         _transfer(path: string, is_directory: bool, task: _TASK, bytes: ubyte[]) -> Future[Result[ARRAY[ubyte], Error]] is
             await _busy.acquire()
 
-            try
-                if !_is_open then return Result.ERROR(Error.CLOSED) fi
+            let error =
+                if !_is_open then
+                    Error.CLOSED
+                elif let problem = _problem(path, is_directory) then
+                    Error.OTHER(problem)
+                else
+                    null
+                fi
 
-                if let problem = _problem(path, is_directory) then return Result.ERROR(Error.OTHER(problem)) fi
-
-                return await Concurrency.start(() => Future.from_result(_run(path, is_directory, task, bytes)))
-            finally
+            if error? then
                 _busy.release()
-            yrt
+                return Result.ERROR(error)
+            fi
+
+            // A cancelled call stays busy until its transfer has stopped.
+            return await GhulNet.BLOCKING.run(
+                stop => _run(path, is_directory, task, bytes, stop),
+                () is _busy.release() si)
         si
 
         // What stops a call being made as it was asked for.

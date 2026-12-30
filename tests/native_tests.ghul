@@ -20,3 +20,46 @@ connecting_has_a_time_limit_of_its_own() is
         listener.close()
     si)
 si
+
+// Accepts a connection, says nothing, and returns once the client closes it.
+accept_silently(listener: Net.Tcp.Listener) -> Future is
+    let connection = use (await listener.accept())!
+
+    while let _ = (await connection.receive_line())! do od
+si
+
+@test()
+a_time_limit_ends_an_ftp_call_and_the_client_can_go_on() is
+    Concurrency.run(() -> Future is
+        let listener = (await Net.Tcp.listen(Net.Endpoint(Net.Address.LOOPBACK, 0)))!
+        let silent = accept_silently(listener)
+        let server = await start_ftp_server()
+        let client = use Net.Ftp.Client("127.0.0.1")
+
+        client.port = listener.endpoint.port
+        assert ran_out(await Concurrency.timeout(300, () => client.list()))
+
+        client.port = server.port
+        assert (await client.download("/home/notes.txt"))! |> count() > 0
+
+        await silent
+        listener.close()
+    si)
+si
+
+@test()
+a_time_limit_ends_sending_a_message() is
+    Concurrency.run(() -> Future is
+        let listener = (await Net.Tcp.listen(Net.Endpoint(Net.Address.LOOPBACK, 0)))!
+        let silent = accept_silently(listener)
+        let client = Net.Smtp.Client("127.0.0.1")
+        let message = Net.Smtp.Message("a@example.com", ["b@example.com"], "subject", "text")
+
+        client.port = listener.endpoint.port
+        client.security = Net.Smtp.Security.NONE
+        assert ran_out(await Concurrency.timeout(300, () => client.send(message)))
+
+        await silent
+        listener.close()
+    si)
+si

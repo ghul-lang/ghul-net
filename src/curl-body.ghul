@@ -19,9 +19,6 @@ namespace Net.Http is
         _room: Concurrency.Semaphore
         _is_closed: Concurrency.AtomicBool
 
-        // The response, once its headers have arrived, or why there isn't one.
-        opened: Future[Result[IncomingResponse, Error]] => _opened.task
-
         init(request: Request) is
             _opened = Concurrency.Completer[Result[IncomingResponse, Error]]()
             _pieces = Concurrency.Channel[Result[ubyte[]?, Error]]()
@@ -30,7 +27,24 @@ namespace Net.Http is
 
             let handle = CURL.open()
 
-            Concurrency.start(() is _run(handle, request) si)
+            // Outside every scope, because curl calls back into the thread, and
+            // a cancelled wait in one of those calls would throw through C.
+            Concurrency.detach(() -> Future is await Concurrency.start(() is _run(handle, request) si) si)
+        si
+
+        // The response, once its headers have arrived, or why there isn't one.
+        // Stops the transfer if the wait is cancelled.
+        open() -> Future[Result[IncomingResponse, Error]] is
+            let is_open mut = false
+
+            try
+                let result = await Concurrency.cancellable(_opened.task)
+                is_open = true
+
+                return result
+            finally
+                if !is_open then close() fi
+            yrt
         si
 
         read() -> Future[Result[ubyte[]?, Error]] is

@@ -24,10 +24,10 @@ program dynamically so that it can use the system's `libcurl`:
     "targets": ["llvm", "wasm"],
     "sources": ["*.ghul"],
     "dependencies": {
-        "ghul-runtime": { "version": ">=63.13.0" },
+        "ghul-runtime": { "version": ">=65.0.0" },
         "ghul-net": {
             "git": "https://github.com/ghul-lang/ghul-net",
-            "version": ">=0.5.0"
+            "version": ">=0.6.0"
         }
     },
     "llvm": { "link-mode": "dynamic" }
@@ -218,6 +218,27 @@ An FTP or mail `Client` has a `security`:
 An FTP client that has a password doesn't connect until you set `security`. If
 the server can't encrypt, set it to `NONE` to send the password anyway.
 
+## stopping a call
+
+You can stop any call before it completes. `Concurrency.timeout` stops it when a
+time limit runs out, and a `Concurrency.Scope` stops it when you call `cancel()`:
+
+```ghul
+let result = await Concurrency.timeout(5_000, () => send(request))
+```
+
+If the limit runs out here, `result` is the error `TIME_LIMIT`. The function that
+you pass to `timeout` can make several calls, and the limit is for all of them
+together.
+
+Your program carries on at once. In a native program, the connection closes
+within about a second. The server can still act on a request that it has already
+received, and a mail server can still deliver the message.
+
+If you stop a `read`, you don't lose any of the body: the next `read` returns
+what arrived. If you stop an FTP call, the client's next call waits until the
+connection is free again.
+
 ## errors
 
 If a call fails, its result is an `IO.Error`:
@@ -228,6 +249,7 @@ If a call fails, its result is an `IO.Error`:
 | `REFUSED` | the server's port refuses the connection |
 | `UNREACHABLE` | the network can't reach the host |
 | `TIMED_OUT` | the call took longer than `timeout_ms` |
+| `TIME_LIMIT` | the time limit that you gave to `Concurrency.timeout` ran out |
 | `PERMISSION_DENIED` | an FTP or mail server refuses the user name or password |
 | `CLOSED` | you have disposed the FTP client or the response |
 | `UNSUPPORTED` | a WebAssembly program can't make the call |

@@ -1,0 +1,98 @@
+use default
+use Concurrency.Future
+use Net.Http
+
+ran_out[T](result: Ghul.Result[T, IO.Error]) -> bool =>
+    if let error = failure_of(result) then isa IO.Error.TIME_LIMIT(error) else false fi
+
+@test()
+a_time_limit_ends_a_request() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let accepting = server.accept("")
+
+        assert ran_out(await Concurrency.timeout(300, () => send(Request(server.url))))
+
+        await accepting
+        await server.wait_for_close()
+        server.close()
+    si)
+si
+
+@test()
+a_time_limit_ends_a_request_in_the_middle_of_its_body() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let accepting = server.accept("{HEAD}some")
+
+        assert ran_out(await Concurrency.timeout(300, () => send(Request(server.url))))
+
+        await accepting
+        await server.wait_for_close()
+        server.close()
+    si)
+si
+
+@test()
+a_time_limit_ends_opening_a_response() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let accepting = server.accept("")
+
+        assert ran_out(await Concurrency.timeout(300, () => open(Request(server.url))))
+
+        await accepting
+        await server.wait_for_close()
+        server.close()
+    si)
+si
+
+@test()
+a_read_after_a_cancelled_one_gets_the_next_piece() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let opening = open(Request(server.url))
+
+        await server.accept(HEAD)
+
+        let response = use (await opening)!
+
+        for part in ["one", "two"] do
+            assert ran_out(await Concurrency.timeout(100, () => response.read()))
+
+            await server.send(part)
+            await Concurrency.sleep(100)
+
+            let piece = words_of((await response.read())!)
+
+            assert piece =~ part else piece
+        od
+
+        server.close()
+        assert await has_ended(response)
+    si)
+si
+
+@test()
+cancelling_a_scope_ends_its_requests() is
+    Concurrency.run(() -> Future is
+        let server = await start_slow_server()
+        let scope = Concurrency.Scope()
+        let accepting = server.accept(HEAD)
+
+        let running = scope.run(() -> Future is
+            let response = use (await open(Request(server.url)))!
+            let _ = await response.read()
+        si)
+
+        await accepting
+        await Concurrency.sleep(100)
+        scope.cancel()
+
+        let result = await running
+
+        assert !result?
+        await server.wait_for_close()
+        server.close()
+    si)
+si
