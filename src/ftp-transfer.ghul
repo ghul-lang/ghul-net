@@ -13,7 +13,7 @@ namespace Net.Ftp is
 
         _close_handle() is CURL.close(_handle) si
 
-        _run(path: string, is_directory: bool, task: _TASK, bytes: ubyte[]) -> Result[ARRAY[ubyte], Error] is
+        _run(path: string, is_directory: bool, task: _TASK, bytes: ubyte[], stop: GhulNet.STOP) -> Result[ARRAY[ubyte], Error] is
             let transfer = use TRANSFER(_handle)
 
             transfer.endpoint = _endpoint
@@ -33,6 +33,8 @@ namespace Net.Ftp is
             when _TASK.DOWNLOAD then
             when _TASK.UPLOAD then transfer.upload(bytes)
             esac
+
+            transfer.stop_when(stop)
 
             let code = transfer.perform()
             _endpoint = transfer.endpoint

@@ -226,6 +226,12 @@ namespace GhulNet is
             set(CURL.NO_PROGRESS, 0L)
         si
 
+        // Stops the transfer soon after `stop` is set.
+        stop_when(stop: GhulNet.STOP) is
+            on_progress = () => !stop.is_set
+            watch_progress()
+        si
+
         // Runs the transfer, and returns curl's code for how it went, zero if
         // it succeeded.
         perform() -> int => CURL.perform(_handle)

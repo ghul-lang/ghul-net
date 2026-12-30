@@ -4,6 +4,7 @@ namespace Net.Http is
     use Concurrency.Future
     use Ghul.Pipes
     use Ghul.Result
+    use GhulNet.BLOCKING
     use GhulNet.CURL
     use GhulNet.TRANSFER
     use IO.Error
@@ -11,9 +12,9 @@ namespace Net.Http is
     // Sends a request through curl.
     class _SENDER is
         send(request: Request) -> Future[Result[Response, Error]] static =>
-            Concurrency.start(() => Future.from_result(_send(request)))
+            BLOCKING.run(stop => _send(request, stop), () is si)
 
-        _send(request: Request) -> Result[Response, Error] static is
+        _send(request: Request, stop: GhulNet.STOP) -> Result[Response, Error] static is
             let handle = CURL.open()
             let transfer = TRANSFER(handle)
             let headers mut = Headers()
@@ -36,6 +37,7 @@ namespace Net.Http is
 
             try
                 configure(transfer, request)
+                transfer.stop_when(stop)
 
                 let code = transfer.perform()
 
@@ -51,7 +53,7 @@ namespace Net.Http is
         si
 
         open(request: Request) -> Future[Result[IncomingResponse, Error]] static =>
-            await _CURL_BODY(request).opened
+            await _CURL_BODY(request).open()
 
         configure(transfer: TRANSFER, request: Request) static is
             transfer.set(CURL.PROTOCOLS, CURL.HTTP_AND_HTTPS)

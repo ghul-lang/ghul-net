@@ -1,0 +1,59 @@
+namespace GhulNet is
+    use Concurrency.Future
+
+    // Tells a blocking task to stop, from another thread.
+    @IF.not.wasm()
+    class STOP is
+        _is_set: Concurrency.AtomicBool
+
+        is_set: bool => _is_set.load()
+
+        init() is _is_set = Concurrency.AtomicBool(false) si
+
+        set() is _is_set.store(true) si
+    si
+
+    // Tells a task to stop. A WebAssembly program has only one thread.
+    @IF.wasm()
+    class STOP is
+        is_set: bool
+
+        init() is si
+
+        set() is is_set = true si
+    si
+
+    // A task that blocks a thread, such as a transfer. Its thread is outside
+    // every scope: curl calls back into it, and a cancelled wait in one of
+    // those calls would throw through C.
+    class BLOCKING is
+        // Runs `task` on a thread of its own, or on this one in a WebAssembly
+        // program. If the wait for it is cancelled, `task` is told to
+        // stop, and should end soon. `on_end` is called once it
+        // has, which can be after the wait ends.
+        run[T](task: (STOP) -> T, on_end: () -> void) -> Future[T] static is
+            let result = Concurrency.Completer[T]()
+            let stop = STOP()
+            let is_done mut = false
+
+            Concurrency.detach(() -> Future is
+                try
+                    result.set_result(await Concurrency.start(() => Future.from_result(task(stop))))
+                catch e: Ghul.Exception
+                    result.set_exception(e)
+                finally
+                    on_end()
+                yrt
+            si)
+
+            try
+                let answer = await Concurrency.cancellable(result.task)
+                is_done = true
+
+                return answer
+            finally
+                if !is_done then stop.set() fi
+            yrt
+        si
+    si
+si

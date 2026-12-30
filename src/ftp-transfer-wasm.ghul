@@ -9,7 +9,7 @@ namespace Net.Ftp is
 
         _close_handle() is si
 
-        _run(path: string, is_directory: bool, task: _TASK, bytes: ubyte[]) -> Result[ARRAY[ubyte], Error] =>
+        _run(path: string, is_directory: bool, task: _TASK, bytes: ubyte[], stop: GhulNet.STOP) -> Result[ARRAY[ubyte], Error] =>
             Result.ERROR(Error.UNSUPPORTED("a WebAssembly program can't use FTP"))
     si
 si

@@ -5,7 +5,7 @@ namespace Net.Smtp is
     use IO.Error
 
     partial Client is
-        _transfer(message: Message) -> Result[unit, Error] =>
+        _transfer(message: Message, stop: GhulNet.STOP) -> Result[unit, Error] =>
             Result.ERROR(Error.UNSUPPORTED("a WebAssembly program can't send email"))
     si
 si

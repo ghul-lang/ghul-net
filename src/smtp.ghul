@@ -69,8 +69,11 @@ namespace Net.Smtp is
         ///
         /// If the server refuses any of the addresses, it isn't sent to the
         /// others. The result is then `IO.Error.OTHER` with the server's reply.
+        ///
+        /// If the call is cancelled, the server can still have the message, and
+        /// deliver it.
         send(message: Message) -> Future[Result[unit, Error]] =>
-            Concurrency.start(() => Future.from_result(_send(message)))
+            GhulNet.BLOCKING.run(stop => _send(message, stop), () is si)
 
         // What stops the message being sent as it was asked for.
         _problem(message: Message) -> string? =>
@@ -82,10 +85,10 @@ namespace Net.Smtp is
                 _FORMAT.problem_with(message)
             fi
 
-        _send(message: Message) -> Result[unit, Error] is
+        _send(message: Message, stop: GhulNet.STOP) -> Result[unit, Error] is
             if let problem = _problem(message) then return Result.ERROR(Error.OTHER(problem)) fi
 
-            return _transfer(message)
+            return _transfer(message, stop)
         si
     si
 si
